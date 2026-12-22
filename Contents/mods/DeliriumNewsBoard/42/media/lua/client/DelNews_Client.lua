@@ -168,6 +168,7 @@ local function stepWriting()
 		if not stream then
 			img.state = "failed"
 			log("cannot write cache file for " .. name)
+			if DelNewsUI then DelNewsUI.onImageChanged(name) end
 			return
 		end
 		writer = { name = name, stream = stream, idx = 1 }

@@ -4,144 +4,206 @@ require "ISUI/ISPanel"
 require "ISUI/ISButton"
 require "ISUI/ISRichTextPanel"
 require "DelNews_Client"
+require "DelNews_Skin"
 
 DelNewsUI = {}
 local UI = DelNewsUI
+
+local S = DelNews.Skin
+local PAD, FRAME = 10, 6
+local tm = getTextManager()
+local SMALL = tm:getFontHeight(UIFont.Small)
+local MEDIUM = tm:getFontHeight(UIFont.Medium)
+local HEADER = math.max(52, SMALL + MEDIUM + 14)
+local ROW = math.max(30, SMALL + 12)
+
+local function fit(text, width)
+	if tm:MeasureStringX(UIFont.Small, text) <= width then return text end
+	local lo, hi = 0, #text
+	while lo < hi do
+		local mid = math.floor((lo + hi + 1) / 2)
+		if tm:MeasureStringX(UIFont.Small, string.sub(text, 1, mid) .. "...") <= width then
+			lo = mid
+		else
+			hi = mid - 1
+		end
+	end
+	return string.sub(text, 1, lo) .. "..."
+end
 
 ---- rich text with pictures --------------------------------------------------
 
 DelNewsRichText = ISRichTextPanel:derive("DelNewsRichText")
 
--- Textures found in mod files, by the path written in the news file.
-local modTextures = {}
-
--- <DNIMG:ref[,w,h]> is what buildText turns every picture tag into once the
--- texture is known; ref is a server picture name or a mod file path. Same
--- placement as vanilla IMAGECENTRE, but the texture comes from our tables (no
--- file path for getTexture inside the tag, and never a nil texture: vanilla
--- IMAGE/IMAGECENTRE call nil:getWidth() on a missing file and the whole tab
--- fails to paginate) and it is scaled down to fit the panel width.
-function DelNewsRichText:processCommand(command, x, y, lineImageHeight, lineHeight)
-	if string.sub(command, 1, 6) ~= "DNIMG:" then
-		return ISRichTextPanel.processCommand(self, command, x, y, lineImageHeight, lineHeight)
+-- Only indices go into rich text. Spaces in paths and missing textures never
+-- reach vanilla IMAGE/IMAGECENTRE, which dereference getTexture unconditionally.
+local function updatePicture(pic)
+	local name = pic.name
+	local img = DelNewsClient.images[name]
+	pic.tex = img and img.state == "ready" and img.tex
+	if pic.tex then return end
+	local key = "IGUI_DelNews_ImageLoading"
+	if not DelNews.isValidImageName(name) or (img and img.state == "missing") then
+		key = "IGUI_DelNews_ImageMissing"
+	elseif img and img.state == "failed" then
+		key = "IGUI_DelNews_ImageFailed"
 	end
-	local spec = string.sub(command, 7)
-	local ref, sw, sh = string.match(spec, "^([^,]+),%s*(%d+),%s*(%d+)$")
-	if not ref then ref = spec end
-	local img = DelNewsClient.images[ref]
-	local tex = modTextures[ref] or (img and img.tex)
-	if not tex then return x, y, lineImageHeight end
-
-	local maxW = self.width - self.marginLeft - self.marginRight - 20
-	local w, h = tonumber(sw) or tex:getWidth(), tonumber(sh) or tex:getHeight()
-	if w > maxW then
-		h = math.floor(h * maxW / w)
-		w = maxW
-	end
-	if x + w >= self.width - (self.marginLeft + self.marginRight) then
-		x = 0
-		y = y + lineHeight
-	end
-	if lineImageHeight < (h / 2) + 8 then
-		lineImageHeight = (h / 2) + 16
-	end
-	local mx = (self.width - self.marginLeft - self.marginRight) / 2
-	self.images[self.imageCount] = tex
-	self.imageX[self.imageCount] = mx - (w / 2)
-	self.imageY[self.imageCount] = y
-	self.imageW[self.imageCount] = w
-	self.imageH[self.imageCount] = h
-	self.imageCount = self.imageCount + 1
-	x = x + w + 7
-	for c, _ in ipairs(self.lines) do
-		if self.lineY[c] == y then self.lineY[c] = self.lineY[c] + (h / 2) end
-	end
-	y = y + (h / 2)
-	return x, y, lineImageHeight
+	pic.label = getText(key, name)
 end
 
 local function hexToRgb(r, g, b)
 	return string.format("<RGB:%.3f,%.3f,%.3f>", tonumber(r, 16) / 255, tonumber(g, 16) / 255, tonumber(b, 16) / 255)
 end
 
-local function sizeSuffix(w, h)
-	if w and h then return "," .. w .. "," .. h end
-	return ""
-end
-
-local function placeholder(key, name)
-	return " <PUSHRGB:0.6,0.6,0.6> " .. getText(key, name) .. " <POPRGB> "
-end
-
-local function serverImageTag(name, w, h)
-	local img = DelNewsClient.images[name]
-	if img and img.state == "ready" and img.tex then
-		return " <DNIMG:" .. name .. sizeSuffix(w, h) .. "> "
+function DelNewsRichText:buildText(lines)
+	self.sources = {}
+	self.serverPics = {}
+	if not lines then return getText("IGUI_DelNews_Empty") end
+	local function imageTag(spec, fromMod)
+		local path = DelNewsClient.parseImageSpec(spec) -- ignore legacy width and height
+		local tex = fromMod and path ~= "" and DelNewsClient.modTexture(path)
+		local pic
+		if tex then
+			pic = { tex = tex }
+		else
+			local name = fromMod and DelNewsClient.baseName(path) or path
+			pic = self.serverPics[name]
+			if not pic then
+				pic = { name = name }
+				self.serverPics[name] = pic
+				updatePicture(pic)
+			end
+		end
+		self.sources[#self.sources + 1] = pic
+		return " <DNIMG:" .. tostring(#self.sources) .. "> "
 	end
-	local key = "IGUI_DelNews_ImageLoading"
-	if not DelNews.isValidImageName(name) or (img and img.state == "missing") then key = "IGUI_DelNews_ImageMissing"
-	elseif img and img.state == "failed" then key = "IGUI_DelNews_ImageFailed" end
-	return placeholder(key, name)
-end
-
--- <IMG:name.png[,w,h]>: picture from the server folder.
-local function imgTag(spec)
-	local name, w, h = DelNewsClient.parseImageSpec(spec)
-	return serverImageTag(name, w, h)
-end
-
--- Vanilla <IMAGE:path> / <IMAGECENTRE:path[,w,h]> (what SSR Newsboard files
--- use): a picture inside a mod if one has it, otherwise the picture with the
--- same file name from the server folder.
-local function modImageTag(spec)
-	local path, w, h = DelNewsClient.parseImageSpec(spec)
-	local tex = DelNewsClient.modTexture(path)
-	if tex then
-		modTextures[path] = tex
-		return " <DNIMG:" .. path .. sizeSuffix(w, h) .. "> "
-	end
-	return serverImageTag(DelNewsClient.baseName(path), w, h)
-end
-
--- Tags understood on top of vanilla rich text (kept from SSR Newsboard files):
--- <IMG:file.png>, <HEX:rrggbb>, <LINK:text> (shown highlighted, not clickable),
--- and a safe version of vanilla <IMAGE:>/<IMAGECENTRE:>.
-local function buildText(lines)
+	local function serverTag(spec) return imageTag(spec, false) end
+	local function modTag(spec) return imageTag(spec, true) end
 	local out = {}
 	for _, line in ipairs(lines) do
 		line = string.gsub(line, "<HEX:(%x%x)(%x%x)(%x%x)>", hexToRgb)
 		line = string.gsub(line, "<LINK:([^>]+)>", " <PUSHRGB:0.31,0.69,0.96> %1 <POPRGB> ")
-		line = string.gsub(line, "<IMG:([^>]+)>", imgTag)
-		line = string.gsub(line, "<IMAGECENTRE:([^>]+)>", modImageTag)
-		line = string.gsub(line, "<IMAGE:([^>]+)>", modImageTag)
+		line = string.gsub(line, "<IMG:([^>]*)>", serverTag)
+		line = string.gsub(line, "<IMAGECENTRE:([^>]*)>", modTag)
+		line = string.gsub(line, "<IMAGE:([^>]*)>", modTag)
 		out[#out + 1] = line
 	end
 	return table.concat(out, " <LINE> ")
 end
 
+function DelNewsRichText:paginate()
+	self.blocks = {}
+	self.pictureW = math.max(1, self.width - self.marginLeft - self.marginRight)
+	self.pictureH = math.max(1, math.floor(self.pictureW * 9 / 16 + 0.5))
+	ISRichTextPanel.paginate(self)
+end
+
+function DelNewsRichText:processCommand(command, x, y, lineImageHeight, lineHeight)
+	if string.sub(command, 1, 6) == "DNIMG:" then
+		local index = tonumber(string.sub(command, 7))
+		local pic = index and self.sources[index]
+		if not pic then return x, y, lineImageHeight end
+		if x and x > 0 then y = y + lineHeight end
+		self.blocks[#self.blocks + 1] = { pic = pic, y = y + self.marginTop }
+		-- Advance the entire block even if this is the very last token.
+		return 0, y + self.pictureH + FRAME, 0
+	end
+	-- Vanilla also matches substrings inside malformed commands.
+	if string.find(command, "IMAGE:") or string.find(command, "IMAGECENTRE:") then
+		return x, y, lineImageHeight
+	end
+	return ISRichTextPanel.processCommand(self, command, x, y, lineImageHeight, lineHeight)
+end
+
+function DelNewsRichText:render()
+	ISRichTextPanel.render(self)
+	if not self.blocks or #self.blocks == 0 then return end
+	local x, w, h = self.marginLeft, self.pictureW, self.pictureH
+	local top = -self:getYScroll()
+	self:setStencilRect(0, 0, self.width, self.height)
+	for _, block in ipairs(self.blocks) do
+		local y, pic = block.y, block.pic
+		if y >= top + self.height then break end
+		if y + h > top then
+			if pic.tex then
+				self:drawTextureScaled(pic.tex, x, y, w, h, 1, 1, 1, 1)
+			else
+				S.panel(self, x, y, w, h)
+				local label = fit(pic.label, w - PAD * 2)
+				self:drawTextCentre(label, x + w / 2, y + (h - SMALL) / 2, S.DIM.r, S.DIM.g, S.DIM.b, 1, UIFont.Small)
+			end
+		end
+	end
+	self:clearStencilRect()
+end
+
 ---- window -------------------------------------------------------------------
+
+local TabList = ISPanel:derive("DelNewsTabList")
+
+function TabList:onMouseDown(x, y)
+	local i = math.floor(y / ROW) + 1
+	if x < self.rowWidth and self.titles[i] and i ~= self.parent.selected then
+		self.parent.selected = i
+		self.parent:showTab(true)
+	end
+	return true
+end
+
+function TabList:onMouseWheel(delta)
+	self:setYScroll(self:getYScroll() - delta * ROW)
+	return true
+end
+
+function TabList:render()
+	local scroll = -self:getYScroll()
+	local first = math.floor(scroll / ROW) + 1
+	local last = math.min(#self.titles, math.ceil((scroll + self.height) / ROW))
+	local hover = self:isMouseOver() and self:getMouseX() < self.rowWidth and math.floor(self:getMouseY() / ROW) + 1
+	local w, h = self.rowWidth, ROW - 4
+	self:setStencilRect(0, 0, w, self.height)
+	for i = first, last do
+		local y = (i - 1) * ROW
+		local active = i == self.parent.selected
+		if active then
+			S.plate(self, "primary", 0, y, w, h)
+		elseif hover == i then
+			S.plate(self, "normal", 0, y, w, h, 1.15)
+		end
+		local c = active and S.DARK or S.TEXT
+		self:drawText(self.labels[i], PAD, y + (h - SMALL) / 2, c.r, c.g, c.b, 1, UIFont.Small)
+	end
+	self:clearStencilRect()
+end
 
 DelNewsPanel = ISPanel:derive("DelNewsPanel")
 
-local function fontHgt(font) return getTextManager():getFontHeight(font) end
+local function addPane(parent, class)
+	local pane = class:new(0, 0, 100, 100)
+	pane:initialise()
+	pane:noBackground()
+	parent:addChild(pane)
+	pane:addScrollBars()
+	-- layout() sizes both bars explicitly, so don't apply resize deltas twice.
+	pane.vscroll:setAnchorsTBLR(true, false, true, false)
+	return pane
+end
 
 function DelNewsPanel:createChildren()
-	local btnH = fontHgt(UIFont.Small) + 8
-	self.text = DelNewsRichText:new(10, 10, self.width - 20, self.height - 20)
-	self.text:initialise()
-	self.text.background = true
-	self.text.backgroundColor = { r = 0, g = 0, b = 0, a = 0.8 }
+	self.tabs = addPane(self, TabList)
+	self.tabs.titles = {}
+	self.text = addPane(self, DelNewsRichText)
 	self.text.autosetheight = false
 	self.text.clip = true
-	self.text.marginRight = self.text.marginLeft
-	self:addChild(self.text)
-	self.text:addScrollBars()
+	self.text.defaultFont = UIFont.Small
+	self.text:setMargins(PAD, PAD, PAD + self.text.vscroll.width, PAD)
 
-	self.closeButton = ISButton:new(0, 0, 100, btnH, getText("IGUI_DelNews_Close"), self, DelNewsPanel.onClose)
+	local title = getText("IGUI_DelNews_Close")
+	local w = math.max(130, tm:MeasureStringX(UIFont.Small, title) + 32)
+	self.closeButton = ISButton:new(0, 0, w, math.max(32, SMALL + 12), title, self, DelNewsPanel.onClose)
 	self.closeButton:initialise()
+	S.button(self.closeButton, "normal")
 	self:addChild(self.closeButton)
-
-	self.tabButtons = {}
 	self:layout()
 end
 
@@ -150,98 +212,95 @@ function DelNewsPanel:onClose()
 end
 
 function DelNewsPanel:rebuildTabs()
-	for _, b in ipairs(self.tabButtons) do self:removeChild(b) end
-	self.tabButtons = {}
-	local tabs = DelNewsClient.doc and DelNewsClient.doc.tabs or {}
-	for i, tab in ipairs(tabs) do
+	local titles = {}
+	local old = self.tabs.titles[self.selected]
+	local match
+	for i, tab in ipairs(DelNewsClient.doc and DelNewsClient.doc.tabs or {}) do
 		local title = tab.title
 		if not title or string.match(title, "^%s*$") then title = tostring(i) end
-		local w = getTextManager():MeasureStringX(UIFont.Small, title) + 20
-		local b = ISButton:new(0, 0, math.max(60, w), fontHgt(UIFont.Small) + 8, title, self, DelNewsPanel.onTab)
-		b.internal = i
-		b:initialise()
-		self:addChild(b)
-		self.tabButtons[i] = b
+		titles[i] = title
+		if title == old and (not match or i == self.selected) then match = i end
 	end
-	if not self.selected or self.selected > #tabs then self.selected = 1 end
+	self.tabs.titles = titles
+	self.selected = match or (titles[self.selected] and self.selected or 1)
 	self:layout()
+	return old ~= titles[self.selected]
 end
 
--- Tab buttons wrap into as many rows as needed.
+local function placePane(pane, x, y, w, h)
+	pane:setX(x + FRAME)
+	pane:setY(y + FRAME)
+	pane:setWidth(w - FRAME * 2)
+	pane:setHeight(h - FRAME * 2)
+	pane.vscroll:setX(pane.width - pane.vscroll.width)
+	pane.vscroll:setHeight(pane.height)
+end
+
 function DelNewsPanel:layout()
-	local pad = 10
-	local x, y = pad, pad
-	local rowH = fontHgt(UIFont.Small) + 8
-	for _, b in ipairs(self.tabButtons) do
-		if x > pad and x + b.width > self.width - pad then
-			x = pad
-			y = y + rowH + 4
-		end
-		b:setX(x); b:setY(y)
-		x = x + b.width + 4
-	end
-	local top = (#self.tabButtons > 0) and (y + rowH + 6) or pad
-	self.closeButton:setX(self.width - self.closeButton.width - pad)
-	self.closeButton:setY(self.height - self.closeButton.height - pad)
-	self.text:setX(pad)
-	self.text:setY(top)
-	self.text:setWidth(self.width - pad * 2)
-	self.text:setHeight(self.closeButton.y - top - pad)
-	if self.text.vscroll then
-		self.text.vscroll:setX(self.text.width - self.text.vscroll.width)
-		self.text.vscroll:setHeight(self.text.height)
-	end
-	self:highlightTab()
+	local top = HEADER + PAD * 2
+	local bottom = self.height - PAD - self.closeButton.height
+	self.closeButton:setX(self.width - self.closeButton.width - PAD)
+	self.closeButton:setY(bottom)
+	self.bodyH = bottom - PAD - top
+	self.sideW = math.min(math.floor(self.width * 0.31), math.max(180, SMALL * 11))
+	local mid = self.sideW + PAD * 2
+	placePane(self.tabs, PAD, top, self.sideW, self.bodyH)
+	placePane(self.text, mid, top, self.width - mid - PAD, self.bodyH)
+
+	local list = self.tabs
+	local scroll = list:getYScroll()
+	list:setScrollHeight(#list.titles * ROW)
+	list:setYScroll(scroll)
+	list.rowWidth = list.width
+	if list:getScrollHeight() > list.height then list.rowWidth = list.width - list.vscroll.width end
+	list.labels = {}
+	for i, title in ipairs(list.titles) do list.labels[i] = fit(title, list.rowWidth - PAD * 2) end
 end
 
-function DelNewsPanel:highlightTab()
-	for i, b in ipairs(self.tabButtons) do
-		if i == self.selected then
-			b.backgroundColor = { r = 0.35, g = 0.35, b = 0.35, a = 1 }
-		else
-			b.backgroundColor = { r = 0, g = 0, b = 0, a = 1 }
-		end
+function DelNewsPanel:prerender()
+	ISPanel.prerender(self)
+	local w = self.width - PAD * 2
+	local top = HEADER + PAD * 2
+	S.panel(self, PAD, PAD, w, HEADER, 0.7)
+	S.panel(self, PAD, top, self.sideW, self.bodyH)
+	S.panel(self, self.sideW + PAD * 2, top, w - self.sideW - PAD, self.bodyH)
+	self:drawRect(PAD, PAD, 4, HEADER, 1, S.ACCENT.r, S.ACCENT.g, S.ACCENT.b)
+	local x, right = PAD + 14, PAD + w - 12
+	local title = getText("IGUI_DelNews_Button")
+	self:drawText(title, x, PAD + 6, S.TEXT.r, S.TEXT.g, S.TEXT.b, 1, UIFont.Medium)
+	local after = x + tm:MeasureStringX(UIFont.Medium, title) + PAD
+	if self.isNew then
+		local badge = getText("IGUI_DelNews_New")
+		self:drawText(badge, after, PAD + 6 + MEDIUM - SMALL, S.ACCENT.r, S.ACCENT.g, S.ACCENT.b, 1, UIFont.Small)
+		after = after + tm:MeasureStringX(UIFont.Small, badge) + PAD
 	end
-end
-
-function DelNewsPanel:onTab(button)
-	self.selected = button.internal
-	self:showTab(true)
+	local hint = fit(getText("IGUI_DelNews_Hint"), right - after)
+	self:drawTextRight(hint, right, PAD + 6, S.DIM.r, S.DIM.g, S.DIM.b, 1, UIFont.Small)
+	self:drawText(self.caption or "", x, PAD + 8 + MEDIUM, S.DIM.r, S.DIM.g, S.DIM.b, 1, UIFont.Small)
 end
 
 function DelNewsPanel:showTab(resetScroll)
 	local doc = DelNewsClient.doc
 	local tab = doc and doc.tabs and doc.tabs[self.selected]
-	local text
-	if not tab then
-		text = getText("IGUI_DelNews_Empty")
-	else
-		text = buildText(tab.lines)
+	local pane = self.text
+	local scroll = pane:getYScroll()
+	self.caption = fit(self.tabs.titles[self.selected] or "", self.width - PAD * 2 - 26)
+	pane:setText(pane:buildText(tab and tab.lines))
+	-- Bad markup must not take the whole window down.
+	if not pcall(function() pane:paginate() end) then
+		pane:setText(getText("IGUI_DelNews_BadMarkup"))
+		pane:paginate()
 	end
-	local scroll = self.text:getYScroll()
-	self.text:setText(text)
-	-- Bad markup must not take the whole window down: show a note instead.
-	-- (pcall still prints the stack trace to the log, which is what we want here.)
-	if not pcall(function() self.text:paginate() end) then
-		self.text:setText(getText("IGUI_DelNews_BadMarkup"))
-		self.text:paginate()
-	end
-	if resetScroll then
-		self.text:setYScroll(0)
-	else
-		self.text:setYScroll(scroll)
-	end
-	self:highlightTab()
+	pane:setYScroll(resetScroll and 0 or scroll)
 end
 
 function DelNewsPanel:resizeToScreen()
 	local sh, sw = getCore():getScreenHeight(), getCore():getScreenWidth()
-	local h = math.floor(sh * 0.8)
-	local w = math.min(math.floor(h * 1.2), sw - 40)
+	local w, h = math.min(1070, sw - 40), math.min(660, sh - 40)
 	self:setWidth(w)
 	self:setHeight(h)
-	self:setX((sw - w) / 2)
-	self:setY((sh - h) / 2)
+	self:setX(math.floor((sw - w) / 2))
+	self:setY(math.floor((sh - h) / 2))
 	self:layout()
 end
 
@@ -249,8 +308,8 @@ function DelNewsPanel:new()
 	local o = ISPanel:new(0, 0, 600, 500)
 	setmetatable(o, self)
 	self.__index = self
-	o.backgroundColor = { r = 0.12, g = 0.12, b = 0.12, a = 0.95 }
-	o.borderColor = { r = 1, g = 1, b = 1, a = 0.3 }
+	o.backgroundColor = { r = 0.07, g = 0.065, b = 0.06, a = 0.94 }
+	o.borderColor = { r = S.RIM.r, g = S.RIM.g, b = S.RIM.b, a = 1 }
 	o.moveWithMouse = true
 	o.selected = 1
 	return o
@@ -422,8 +481,9 @@ function UI.open()
 	UI.panel:resizeToScreen()
 	UI.panel:setVisible(true)
 	UI.panel:bringToTop()
-	DelNewsClient.markRead()
+	UI.panel.isNew = DelNewsClient.doc and DelNewsClient.doc.unread
 	UI.panel:showTab(true)
+	DelNewsClient.markRead()
 end
 
 function UI.toggle()
@@ -439,9 +499,10 @@ end
 
 function UI.onDocChanged(autoOpen)
 	ensureUI()
-	UI.panel:rebuildTabs()
+	local changedTab = UI.panel:rebuildTabs()
 	if UI.panel:getIsVisible() then
-		UI.panel:showTab(false)
+		UI.panel.isNew = DelNewsClient.doc and DelNewsClient.doc.unread
+		UI.panel:showTab(changedTab)
 		DelNewsClient.markRead()
 	elseif autoOpen then
 		UI.open()
@@ -449,12 +510,17 @@ function UI.onDocChanged(autoOpen)
 end
 
 function UI.onImageChanged(name)
-	if UI.panel and UI.panel:getIsVisible() then UI.panel:showTab(false) end
+	local pane = UI.panel and UI.panel.text
+	local pic = pane and pane.serverPics and pane.serverPics[name]
+	if pic then updatePicture(pic) end
 end
 
 Events.OnPreUIDraw.Add(placeButton)
 
 Events.OnResolutionChange.Add(function()
 	placeButton()
-	if UI.panel then UI.panel:resizeToScreen() end
+	if UI.panel then
+		UI.panel:resizeToScreen()
+		if UI.panel:getIsVisible() then UI.panel:showTab(false) end
+	end
 end)

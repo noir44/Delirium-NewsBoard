@@ -1,5 +1,7 @@
 {
     "IGUI_DelNews_Button": "Новости",
+    "IGUI_DelNews_New": "Новое",
+    "IGUI_DelNews_Hint": "Выберите вкладку слева. Прокручивайте текст колёсиком мыши.",
     "IGUI_DelNews_Close": "Закрыть",
     "IGUI_DelNews_ButtonTip": "Новости <LINE> <RGB:0.7,0.7,0.7> Перетащите, чтобы переместить; правый клик — вернуть под левую панель",
     "IGUI_DelNews_Updated": "Новости обновлены",

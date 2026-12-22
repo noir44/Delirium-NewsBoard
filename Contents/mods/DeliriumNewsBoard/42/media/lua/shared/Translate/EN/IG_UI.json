@@ -1,5 +1,7 @@
 {
     "IGUI_DelNews_Button": "News",
+    "IGUI_DelNews_New": "New",
+    "IGUI_DelNews_Hint": "Select a tab on the left. Scroll with the mouse wheel.",
     "IGUI_DelNews_Close": "Close",
     "IGUI_DelNews_ButtonTip": "News <LINE> <RGB:0.7,0.7,0.7> Drag to move, right click to put it back under the sidebar",
     "IGUI_DelNews_Updated": "News updated",
