@@ -95,7 +95,20 @@ function DelNewsRichText:paginate()
 	self.blocks = {}
 	self.pictureW = math.max(1, self.width - self.marginLeft - self.marginRight)
 	self.pictureH = math.max(1, math.floor(self.pictureW * 9 / 16 + 0.5))
+	self.portraitH = math.max(1, math.floor(self.pictureW * 4 / 3 + 0.5))
 	ISRichTextPanel.paginate(self)
+end
+
+-- Every picture is as wide as the text. Portrait ones (newspaper pages) get a
+-- 3:4 block, read by scrolling the news; the rest, and pictures still loading,
+-- a 16:9 one. The shape is fixed here, so a late portrait texture re-paginates.
+local function isPortrait(tex)
+	return tex ~= nil and tex ~= false and tex:getHeight() > tex:getWidth()
+end
+
+function DelNewsRichText:blockHeight(pic)
+	pic.portrait = isPortrait(pic.tex)
+	return pic.portrait and self.portraitH or self.pictureH
 end
 
 function DelNewsRichText:processCommand(command, x, y, lineImageHeight, lineHeight)
@@ -104,9 +117,10 @@ function DelNewsRichText:processCommand(command, x, y, lineImageHeight, lineHeig
 		local pic = index and self.sources[index]
 		if not pic then return x, y, lineImageHeight end
 		if x and x > 0 then y = y + lineHeight end
-		self.blocks[#self.blocks + 1] = { pic = pic, y = y + self.marginTop }
+		local h = self:blockHeight(pic)
+		self.blocks[#self.blocks + 1] = { pic = pic, y = y + self.marginTop, h = h }
 		-- Advance the entire block even if this is the very last token.
-		return 0, y + self.pictureH + FRAME, 0
+		return 0, y + h + FRAME, 0
 	end
 	-- Vanilla also matches substrings inside malformed commands.
 	if string.find(command, "IMAGE:") or string.find(command, "IMAGECENTRE:") then
@@ -115,15 +129,16 @@ function DelNewsRichText:processCommand(command, x, y, lineImageHeight, lineHeig
 	return ISRichTextPanel.processCommand(self, command, x, y, lineImageHeight, lineHeight)
 end
 
--- Pictures keep their proportions inside the fixed 16:9 block. Close shapes
--- fill the block and lose the edges (cover); a crop over MAX_CROP of the
--- picture (portrait newspaper pages, squares, panoramas) would cut the news
--- away, so those are shown whole on a dark backing (contain).
+-- Pictures keep their proportions inside the block. In a 16:9 block close
+-- shapes fill it and lose the edges (cover); a crop over MAX_CROP (squares,
+-- panoramas) would cut the news away, so those are shown whole on a dark
+-- backing (contain). Portrait blocks hold newspaper pages printed to the very
+-- edge (a 2:3 page in 3:4 would lose the masthead), so they never crop.
 local MAX_CROP = 0.25
 
-function UI.pictureRect(tw, th, w, h)
+function UI.pictureRect(tw, th, w, h, maxCrop)
 	local frame, pic = w / h, tw / th
-	if 1 - math.min(frame, pic) / math.max(frame, pic) <= MAX_CROP + 1e-6 then
+	if 1 - math.min(frame, pic) / math.max(frame, pic) <= maxCrop + 1e-6 then
 		-- source area of the frame's shape, centred
 		local sw, sh = tw, th
 		if pic > frame then sw = th * frame else sh = tw / frame end
@@ -139,7 +154,7 @@ local function drawPicture(ui, tex, x, y, w, h)
 	-- drawSubTexture counts in the same units.
 	local tw, th = tex:getWidth(), tex:getHeight()
 	if not tw or not th or tw <= 0 or th <= 0 then return end
-	local mode, a, b, c, d = UI.pictureRect(tw, th, w, h)
+	local mode, a, b, c, d = UI.pictureRect(tw, th, w, h, h > w and 0 or MAX_CROP)
 	if mode == "cover" then
 		ui:drawSubTexture(tex, a, b, c, d, x, y, w, h, 1, 1, 1, 1)
 	else
@@ -151,11 +166,11 @@ end
 function DelNewsRichText:render()
 	ISRichTextPanel.render(self)
 	if not self.blocks or #self.blocks == 0 then return end
-	local x, w, h = self.marginLeft, self.pictureW, self.pictureH
+	local x, w = self.marginLeft, self.pictureW
 	local top = -self:getYScroll()
 	self:setStencilRect(0, 0, self.width, self.height)
 	for _, block in ipairs(self.blocks) do
-		local y, pic = block.y, block.pic
+		local y, h, pic = block.y, block.h, block.pic
 		if y >= top + self.height then break end
 		if y + h > top then
 			if pic.tex then
@@ -545,7 +560,12 @@ end
 function UI.onImageChanged(name)
 	local pane = UI.panel and UI.panel.text
 	local pic = pane and pane.serverPics and pane.serverPics[name]
-	if pic then updatePicture(pic) end
+	if not pic then return end
+	updatePicture(pic)
+	if isPortrait(pic.tex) == (pic.portrait == true) then return end
+	-- The block changes shape: lay the tab out again, keeping the scroll.
+	local scroll = pane:getYScroll()
+	if pcall(function() pane:paginate() end) then pane:setYScroll(scroll) end
 end
 
 Events.OnPreUIDraw.Add(placeButton)
