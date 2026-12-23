@@ -115,6 +115,39 @@ function DelNewsRichText:processCommand(command, x, y, lineImageHeight, lineHeig
 	return ISRichTextPanel.processCommand(self, command, x, y, lineImageHeight, lineHeight)
 end
 
+-- Pictures keep their proportions inside the fixed 16:9 block. Close shapes
+-- fill the block and lose the edges (cover); a crop over MAX_CROP of the
+-- picture (portrait newspaper pages, squares, panoramas) would cut the news
+-- away, so those are shown whole on a dark backing (contain).
+local MAX_CROP = 0.25
+
+function UI.pictureRect(tw, th, w, h)
+	local frame, pic = w / h, tw / th
+	if 1 - math.min(frame, pic) / math.max(frame, pic) <= MAX_CROP + 1e-6 then
+		-- source area of the frame's shape, centred
+		local sw, sh = tw, th
+		if pic > frame then sw = th * frame else sh = tw / frame end
+		return "cover", (tw - sw) / 2, (th - sh) / 2, sw, sh
+	end
+	local s = math.min(w / tw, h / th)
+	local dw, dh = tw * s, th * s
+	return "contain", (w - dw) / 2, (h - dh) / 2, dw, dh
+end
+
+local function drawPicture(ui, tex, x, y, w, h)
+	-- Loose png files are never trimmed, so getWidth = the file's pixels;
+	-- drawSubTexture counts in the same units.
+	local tw, th = tex:getWidth(), tex:getHeight()
+	if not tw or not th or tw <= 0 or th <= 0 then return end
+	local mode, a, b, c, d = UI.pictureRect(tw, th, w, h)
+	if mode == "cover" then
+		ui:drawSubTexture(tex, a, b, c, d, x, y, w, h, 1, 1, 1, 1)
+	else
+		ui:drawRect(x, y, w, h, 1, 0.03, 0.03, 0.03)
+		ui:drawTextureScaled(tex, x + a, y + b, c, d, 1, 1, 1, 1)
+	end
+end
+
 function DelNewsRichText:render()
 	ISRichTextPanel.render(self)
 	if not self.blocks or #self.blocks == 0 then return end
@@ -126,7 +159,7 @@ function DelNewsRichText:render()
 		if y >= top + self.height then break end
 		if y + h > top then
 			if pic.tex then
-				self:drawTextureScaled(pic.tex, x, y, w, h, 1, 1, 1, 1)
+				drawPicture(self, pic.tex, x, y, w, h)
 			else
 				S.panel(self, x, y, w, h)
 				local label = fit(pic.label, w - PAD * 2)
