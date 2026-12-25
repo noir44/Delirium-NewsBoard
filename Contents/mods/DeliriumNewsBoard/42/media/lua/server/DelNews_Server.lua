@@ -93,18 +93,27 @@ local function loadConfig()
 		config.showOnLogin, config.pollSeconds, config.imageChunksPerTick))
 end
 
+-- The sample text comes from the translations in the server's language (Java
+-- user.language, else EN): a Cyrillic literal in a .lua file is mangled by the
+-- Kahlua lexer, every character loses its high byte. English if a key is missing.
+local function defText(key, fallback)
+	local s = getText("IGUI_DelNews_Def_" .. key)
+	if not s or s == "IGUI_DelNews_Def_" .. key then return fallback end
+	return s
+end
+
 local function createDefaultDoc()
 	writeLines(DIR .. "news.txt", {
-		"Новости",
-		"<H1> Добро пожаловать!",
-		"<SIZE:medium> Этот текст лежит на сервере в Zomboid/Lua/DelNews/news.txt.",
-		"Правьте файл прямо во время игры: через несколько секунд у игроков замигает кнопка новостей.",
+		defText("Tab1", "News"),
+		"<H1> " .. defText("Welcome", "Welcome!"),
+		"<SIZE:medium> " .. defText("FileHere", "This text lives on the server in Zomboid/Lua/DelNews/news.txt."),
+		defText("EditLive", "Edit the file while the game is running: a few seconds later the news button starts blinking for the players."),
 		"<CENTRE> <IMG:example.png>",
-		"<LEFT> Картинки кладутся рядом, в Zomboid/Lua/DelNews/, и вставляются тегом IMG.",
+		"<LEFT> " .. defText("Images", "Pictures go next to it, in Zomboid/Lua/DelNews/, and are inserted with the IMG tag."),
 		"<PAGE>",
-		"Правила",
-		"<SIZE:large> <HEX:ffcc33> Вторая вкладка",
-		"<SIZE:medium> <RGB:1,1,1> Вкладки разделяются строкой <PAGE>, следующая строка — заголовок вкладки.",
+		defText("Tab2", "Rules"),
+		"<SIZE:large> <HEX:ffcc33> " .. defText("SecondTab", "Second tab"),
+		"<SIZE:medium> <RGB:1,1,1> " .. defText("TabsHow", "Tabs are separated by a <PAGE> line, the next line is the tab title."),
 	})
 	log("created " .. DIR .. "news.txt")
 end

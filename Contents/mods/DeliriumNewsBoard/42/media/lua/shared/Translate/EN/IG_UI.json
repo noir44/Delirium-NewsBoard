@@ -9,5 +9,13 @@
     "IGUI_DelNews_BadMarkup": "This tab could not be shown: error in the news markup.",
     "IGUI_DelNews_ImageLoading": "[loading picture %1...]",
     "IGUI_DelNews_ImageMissing": "[picture not found: %1]",
-    "IGUI_DelNews_ImageFailed": "[picture could not be shown: %1]"
+    "IGUI_DelNews_ImageFailed": "[picture could not be shown: %1]",
+    "IGUI_DelNews_Def_Tab1": "News",
+    "IGUI_DelNews_Def_Welcome": "Welcome!",
+    "IGUI_DelNews_Def_FileHere": "This text lives on the server in Zomboid/Lua/DelNews/news.txt.",
+    "IGUI_DelNews_Def_EditLive": "Edit the file while the game is running: a few seconds later the news button starts blinking for the players.",
+    "IGUI_DelNews_Def_Images": "Pictures go next to it, in Zomboid/Lua/DelNews/, and are inserted with the IMG tag.",
+    "IGUI_DelNews_Def_Tab2": "Rules",
+    "IGUI_DelNews_Def_SecondTab": "Second tab",
+    "IGUI_DelNews_Def_TabsHow": "Tabs are separated by a <PAGE> line, the next line is the tab title."
 }

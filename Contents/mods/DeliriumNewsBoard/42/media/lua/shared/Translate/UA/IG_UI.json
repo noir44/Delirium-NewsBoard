@@ -9,5 +9,13 @@
     "IGUI_DelNews_BadMarkup": "Не вдалося показати вкладку: помилка в розмітці новин.",
     "IGUI_DelNews_ImageLoading": "[завантажується картинка %1...]",
     "IGUI_DelNews_ImageMissing": "[картинку не знайдено: %1]",
-    "IGUI_DelNews_ImageFailed": "[не вдалося показати картинку: %1]"
+    "IGUI_DelNews_ImageFailed": "[не вдалося показати картинку: %1]",
+    "IGUI_DelNews_Def_Tab1": "Новини",
+    "IGUI_DelNews_Def_Welcome": "Ласкаво просимо!",
+    "IGUI_DelNews_Def_FileHere": "Цей текст лежить на сервері в Zomboid/Lua/DelNews/news.txt.",
+    "IGUI_DelNews_Def_EditLive": "Правте файл просто під час гри: за кілька секунд у гравців заблимає кнопка новин.",
+    "IGUI_DelNews_Def_Images": "Картинки кладуться поруч, у Zomboid/Lua/DelNews/, і вставляються тегом IMG.",
+    "IGUI_DelNews_Def_Tab2": "Правила",
+    "IGUI_DelNews_Def_SecondTab": "Друга вкладка",
+    "IGUI_DelNews_Def_TabsHow": "Вкладки розділяються рядком <PAGE>, наступний рядок — заголовок вкладки."
 }
